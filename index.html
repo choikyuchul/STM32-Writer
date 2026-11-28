@@ -28,6 +28,8 @@ button.c{background:#1976d2;font-weight:bold;width:100%;padding:16px;font-size:1
 button.c.on{background:#455a64}
 button.d{background:#b71c1c}button:disabled{opacity:.4}
 input[type=file]{font-size:15px;margin:6px 0;max-width:100%}
+details{margin:12px 0;background:#fff;border-radius:8px;padding:10px}summary{font-size:15px;font-weight:bold}
+details input{display:block;width:100%;box-sizing:border-box;font-size:16px;padding:8px;margin:6px 0;border:1px solid #bbb;border-radius:6px}
 #warn{background:#ffe0b2;border-radius:8px;padding:12px;margin-bottom:10px;display:none;font-size:14px;line-height:1.5}
 </style>
 </head>
@@ -47,6 +49,16 @@ input[type=file]{font-size:15px;margin:6px 0;max-width:100%}
   <input type="file" id="fi" multiple accept=".bin,.hex"><br>
   <button class="op" onclick="doUpload()">올리기</button>
   <div id="fs" class="small"></div>
+  <h3>FTP 서버에서 받기</h3>
+  <div id="net" class="small"></div>
+  <button class="op" onclick="doFtpList()">FTP 목록 보기</button>
+  <div id="ftp"></div>
+  <details><summary>공유기(WiFi) 설정</summary>
+    <div class="small">라이터가 인터넷에 연결되어야 FTP에서 받을 수 있습니다.<br>FTP 서버 주소/계정은 라이터 웹 화면(192.168.4.1)에서 바꿉니다.</div>
+    <input id="w_ssid" placeholder="공유기 이름(SSID)">
+    <input id="w_pass" type="password" placeholder="공유기 비밀번호">
+    <button class="op" onclick="doWifi()">저장하고 연결</button>
+  </details>
   <div class="small">블루투스 전송은 느리므로 .bin 파일을 권장합니다 (.hex는 약 3배 큼).<br>
   본체 BOOT 버튼: 짧게 = 다음 펌웨어 선택, 길게 = 화면의 펌웨어 라이팅</div>
 </div>
@@ -155,7 +167,9 @@ async function toggleConn(){
     $('bc').className='c on';
     $('main').style.display='block';
     setStatus('연결됨 - 대기 중','',0);
+    $('ftp').innerHTML='';
     await refresh();
+    await netInfo();
   }catch(e){
     if(dev&&dev.gatt.connected)dev.gatt.disconnect();
     setStatus('연결 실패: '+(e.message||e),'fail',0);
@@ -220,6 +234,58 @@ function doDetect(){
     await cmd('DETECT',function(l){return l.indexOf('RESULT ')===0},60000);
   });
 }
+
+// ---------------- FTP 받기 ----------------
+function netInfo(){
+  return op(async function(){
+    var l=(await cmd('NET',function(x){return x.indexOf('NET ')===0})).pop();
+    var p=l.split(' ');
+    var ssid=l.split(' ').slice(3).join(' ');
+    $('w_ssid').value=ssid;
+    $('net').textContent=ssid?('공유기 '+ssid+': '+(p[1]==='1'?'연결됨 ('+p[2]+')':'연결 안 됨')):'공유기 설정이 필요합니다 (아래 "공유기(WiFi) 설정")';
+  });
+}
+async function doWifi(){
+  var ssid=$('w_ssid').value.trim(),pw=$('w_pass').value;
+  await op(async function(){
+    await cmd('WIFI '+ssid+'\t'+pw,function(l){return l==='OK'});
+    setStatus('공유기 설정 저장 - 연결 중...','busy',0);
+    await new Promise(function(r){setTimeout(r,7000)});
+    setStatus('연결됨 - 대기 중','',0);
+  });
+  $('w_pass').value='';
+  await netInfo();
+}
+async function doFtpList(){
+  $('ftp').innerHTML='<div class="small">FTP 서버에서 목록을 받는 중...</div>';
+  var names=null,err='';
+  await op(async function(){
+    try{
+      var lines=await cmd('FTPLIST',function(l){return l==='OK'},45000);
+      names=[];
+      lines.forEach(function(l){if(l.indexOf('R ')===0)names.push(l.substring(2))});
+    }catch(e){err=e.message||String(e)}
+  });
+  if(!names){$('ftp').innerHTML='<div class="small">실패: '+esc(err)+'</div>';await netInfo();return}
+  var h='';
+  names.forEach(function(n){
+    h+='<div class="row"><div class="fn">'+esc(n)+'</div><button class="w" data-f="'+esc(n)+'">받기</button></div>';
+  });
+  $('ftp').innerHTML=h||'<div class="small">FTP 폴더에 .bin / .hex 파일이 없습니다.</div>';
+  lockUi();
+}
+$('ftp').addEventListener('click',async function(e){
+  var n=e.target.getAttribute('data-f');
+  if(!n||opBusy||jobBusy)return;
+  var ok=false;
+  await op(async function(){
+    setStatus('FTP에서 받는 중: '+n,'busy',0);
+    await cmd('FTPGET '+n,function(l){return l.indexOf('OK')===0},90000);
+    setStatus('받기 완료: '+n,'ok',100);
+    ok=true;
+  });
+  if(ok)await refresh();
+});
 
 var crcTable=null;
 function crc32(u8){
