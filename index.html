@@ -30,6 +30,7 @@ button.d{background:#b71c1c}button:disabled{opacity:.4}
 input[type=file]{font-size:15px;margin:6px 0;max-width:100%}
 details{margin:12px 0;background:#fff;border-radius:8px;padding:10px}summary{font-size:15px;font-weight:bold}
 details input{display:block;width:100%;box-sizing:border-box;font-size:16px;padding:8px;margin:6px 0;border:1px solid #bbb;border-radius:6px}
+button.ap{display:block;width:100%;text-align:left;background:#eceff1;color:#222;margin:4px 0}
 #warn{background:#ffe0b2;border-radius:8px;padding:12px;margin-bottom:10px;display:none;font-size:14px;line-height:1.5}
 </style>
 </head>
@@ -55,7 +56,9 @@ details input{display:block;width:100%;box-sizing:border-box;font-size:16px;padd
   <div id="ftp"></div>
   <details><summary>공유기(WiFi) 설정</summary>
     <div class="small">라이터가 인터넷에 연결되어야 FTP에서 받을 수 있습니다.<br>FTP 서버 주소/계정은 라이터 웹 화면(192.168.4.1)에서 바꿉니다.</div>
-    <input id="w_ssid" placeholder="공유기 이름(SSID)">
+    <button class="op" onclick="doScan()">주변 공유기 검색</button>
+    <div id="aps"></div>
+    <input id="w_ssid" placeholder="공유기 이름 (검색해서 선택하거나 직접 입력)">
     <input id="w_pass" type="password" placeholder="공유기 비밀번호">
     <button class="op" onclick="doWifi()">저장하고 연결</button>
   </details>
@@ -245,6 +248,33 @@ function netInfo(){
     $('net').textContent=ssid?('공유기 '+ssid+': '+(p[1]==='1'?'연결됨 ('+p[2]+')':'연결 안 됨')):'공유기 설정이 필요합니다 (아래 "공유기(WiFi) 설정")';
   });
 }
+function bars(r){return r>=-55?'▂▄▆█':(r>=-67?'▂▄▆':(r>=-78?'▂▄':'▂'))}
+async function doScan(){
+  $('aps').innerHTML='<div class="small">주변 공유기를 찾는 중... (몇 초 걸립니다)</div>';
+  var aps=null,err='';
+  await op(async function(){
+    try{
+      var lines=await cmd('SCAN',function(l){return l==='OK'},25000);
+      aps=[];
+      lines.forEach(function(l){
+        if(l.indexOf('W ')!==0)return;
+        var p=l.split(' ');
+        aps.push({rssi:parseInt(p[1])||-99,enc:p[2]==='1',ssid:p.slice(3).join(' ')});
+      });
+    }catch(e){err=e.message||String(e)}
+  });
+  if(!aps){$('aps').innerHTML='<div class="small">검색 실패: '+esc(err)+'</div>';return}
+  var h='';
+  aps.forEach(function(a){
+    h+='<button class="ap" data-s="'+esc(a.ssid)+'">'+bars(a.rssi)+' '+esc(a.ssid)+(a.enc?' 🔒':'')+'</button>';
+  });
+  $('aps').innerHTML=h||'<div class="small">공유기를 찾지 못했습니다.</div>';
+}
+$('aps').addEventListener('click',function(e){
+  var s=e.target.getAttribute('data-s');if(s===null)return;
+  $('w_ssid').value=s;$('w_pass').value='';$('w_pass').focus();
+  $('aps').innerHTML='<div class="small">선택: '+esc(s)+' - 비밀번호를 넣고 [저장하고 연결]을 누르세요</div>';
+});
 async function doWifi(){
   var ssid=$('w_ssid').value.trim(),pw=$('w_pass').value;
   await op(async function(){
