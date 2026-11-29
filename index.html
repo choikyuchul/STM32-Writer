@@ -42,7 +42,9 @@ button.ap{display:block;width:100%;text-align:left;background:#eceff1;color:#222
 <div class="bar"><div id="pb"></div></div>
 <div id="tg" class="small"></div>
 <div id="main" style="display:none">
-  <button class="op" onclick="doDetect()">타겟 확인</button>
+  <button class="op" onclick="doDetect('')">타겟 확인 (자동)</button>
+  <button class="op" onclick="doDetect('stm32')">STM32 확인</button>
+  <button class="op" onclick="doDetect('stm8')">STM8 확인</button>
   <button class="op" onclick="refresh()">목록 새로고침</button>
   <h3>펌웨어 목록</h3>
   <div id="list"></div>
@@ -231,10 +233,10 @@ $('list').addEventListener('click',async function(e){
   }
 });
 
-function doDetect(){
+function doDetect(t){
   return op(async function(){
-    setStatus('타겟 확인 중...','busy',0);$('tg').textContent='';
-    await cmd('DETECT',function(l){return l.indexOf('RESULT ')===0},60000);
+    setStatus('타겟 확인 중...'+(t?' ('+t.toUpperCase()+')':''),'busy',0);$('tg').textContent='';
+    await cmd('DETECT'+(t?' '+t:''),function(l){return l.indexOf('RESULT ')===0},60000);
   });
 }
 
