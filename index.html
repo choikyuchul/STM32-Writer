@@ -46,8 +46,8 @@ button.ap{display:block;width:100%;text-align:left;background:#eceff1;color:#222
   <button class="op" onclick="refresh()">목록 새로고침</button>
   <h3>펌웨어 목록</h3>
   <div id="list"></div>
-  <h3>펌웨어 올리기 (.bin / .hex)</h3>
-  <input type="file" id="fi" multiple accept=".bin,.hex"><br>
+  <h3>펌웨어 올리기 (.bin / .hex / .s19)</h3>
+  <input type="file" id="fi" multiple accept=".bin,.hex,.s19"><br>
   <button class="op" onclick="doUpload()">올리기</button>
   <div id="fs" class="small"></div>
   <h3>FTP 서버에서 받기</h3>
@@ -301,7 +301,7 @@ async function doFtpList(){
   names.forEach(function(n){
     h+='<div class="row"><div class="fn">'+esc(n)+'</div><button class="w" data-f="'+esc(n)+'">받기</button></div>';
   });
-  $('ftp').innerHTML=h||'<div class="small">FTP 폴더에 .bin / .hex 파일이 없습니다.</div>';
+  $('ftp').innerHTML=h||'<div class="small">FTP 폴더에 펌웨어 파일(.bin / .hex / .s19)이 없습니다.</div>';
   lockUi();
 }
 $('ftp').addEventListener('click',async function(e){
