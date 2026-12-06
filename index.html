@@ -44,7 +44,11 @@ button.ap{display:block;width:100%;text-align:left;background:#eceff1;color:#222
 <div id="main" style="display:none">
   <button class="op" onclick="doDetect('')">타겟 확인 (자동)</button>
   <button class="op" onclick="doDetect('stm32')">STM32 확인</button>
-  <button class="op" onclick="doDetect('stm8')">STM8 확인</button>
+  <button class="op" onclick="doDetect('stm8')">STM8 확인</button><br>
+  <button class="op" onclick="doRead('stm32')">STM32 플래시 읽기</button>
+  <button class="op" onclick="doRead('stm8')">STM8 플래시 읽기</button>
+  <div class="small">플래시 읽기: 칩의 플래시 전체를 읽어 목록에 read_... 파일로 등록합니다.
+  파일로 내려받기는 라이터 웹 화면(192.168.4.1)이나 PC 프로그램에서 합니다.</div>
   <button class="op" onclick="refresh()">목록 새로고침</button>
   <h3>펌웨어 목록</h3>
   <div id="list"></div>
@@ -52,6 +56,11 @@ button.ap{display:block;width:100%;text-align:left;background:#eceff1;color:#222
   <input type="file" id="fi" multiple accept=".bin,.hex,.s19"><br>
   <button class="op" onclick="doUpload()">올리기</button>
   <div id="fs" class="small"></div>
+  <h3>서버 펌웨어 받기 (Firmware 폴더)</h3>
+  <button class="op" onclick="doServerList()">서버 펌웨어 목록 보기</button>
+  <div id="srv"></div>
+  <div class="small">이 페이지가 올라가 있는 웹서버의 <b>Firmware</b> 폴더에서 펌웨어를 받아 라이터에 등록합니다.
+  폰이 인터넷으로 받아서 블루투스로 보내므로 라이터의 공유기 설정은 필요 없습니다.</div>
   <h3>FTP 서버에서 받기</h3>
   <div id="net" class="small"></div>
   <button class="op" onclick="doFtpList()">FTP 목록 보기</button>
@@ -233,6 +242,15 @@ $('list').addEventListener('click',async function(e){
   }
 });
 
+async function doRead(t){
+  var label=(t==='stm8'?'STM8':'STM32');
+  if(!confirm(label+' 칩의 플래시 전체를 읽어 목록에 등록합니다. 계속할까요?'))return;
+  await op(async function(){
+    setStatus('플래시 읽는 중... ('+label+')','busy',0);$('tg').textContent='';
+    await cmd('READ '+t,function(l){return l.indexOf('RESULT ')===0},300000);
+  });
+  await refresh();
+}
 function doDetect(t){
   return op(async function(){
     setStatus('타겟 확인 중...'+(t?' ('+t.toUpperCase()+')':''),'busy',0);$('tg').textContent='';
@@ -330,36 +348,41 @@ function crc32(u8){
   return (crc^0xFFFFFFFF)>>>0;
 }
 
+// 파일 하나를 블루투스로 라이터에 보내서 등록 (op() 안에서 호출). label: 진행 표시에 쓸 말
+async function putFile(name,data,label){
+  if(!data.length)throw new Error('빈 파일입니다: '+name);
+  setStatus(label+': '+name+' (0%)','busy',0);
+  await cmd('PUT '+name+' '+data.length,function(l){return l==='OK'});
+  // 데이터 전송 후 DONE 응답 대기
+  var result=new Promise(function(res,rej){
+    var t=setTimeout(function(){handler=null;rej(new Error('전송 응답 시간 초과'))},120000+data.length/10);
+    handler=function(l){
+      if(l.indexOf('ERR')===0){clearTimeout(t);handler=null;rej(new Error(l.substring(3).trim()||'전송 오류'))}
+      else if(l.indexOf('DONE ')===0){clearTimeout(t);handler=null;res(l)}
+    };
+  });
+  var failed=null;
+  result.catch(function(e){failed=e});
+  for(var o=0;o<data.length&&!failed;o+=WRITE_CHUNK){
+    await writeBytes(data.subarray(o,Math.min(o+WRITE_CHUNK,data.length)));
+    var pct=Math.round(100*Math.min(o+WRITE_CHUNK,data.length)/data.length);
+    setStatus(label+': '+name+' ('+pct+'%)','busy',pct);
+  }
+  var done=await result;
+  var p=done.split(' ');
+  var want=('00000000'+crc32(data).toString(16).toUpperCase()).slice(-8);
+  if((p[1]||'').toUpperCase()!==want)throw new Error('전송 데이터 검사(CRC) 불일치: '+name);
+  return p[2]||name;      // 라이터에 저장된 이름
+}
+
 async function doUpload(){
   var fl=$('fi').files;
   if(!fl.length){alert('파일을 선택하세요');return}
   var count=0;
   await op(async function(){
     for(var i=0;i<fl.length;i++){
-      var f=fl[i];
-      var data=new Uint8Array(await f.arrayBuffer());
-      if(!data.length)throw new Error('빈 파일입니다: '+f.name);
-      setStatus('올리는 중: '+f.name+' (0%)','busy',0);
-      await cmd('PUT '+f.name+' '+data.length,function(l){return l==='OK'});
-      // 데이터 전송 후 DONE 응답 대기
-      var result=new Promise(function(res,rej){
-        var t=setTimeout(function(){handler=null;rej(new Error('전송 응답 시간 초과'))},120000+data.length/10);
-        handler=function(l){
-          if(l.indexOf('ERR')===0){clearTimeout(t);handler=null;rej(new Error(l.substring(3).trim()||'전송 오류'))}
-          else if(l.indexOf('DONE ')===0){clearTimeout(t);handler=null;res(l)}
-        };
-      });
-      var failed=null;
-      result.catch(function(e){failed=e});
-      for(var o=0;o<data.length&&!failed;o+=WRITE_CHUNK){
-        await writeBytes(data.subarray(o,Math.min(o+WRITE_CHUNK,data.length)));
-        var pct=Math.round(100*Math.min(o+WRITE_CHUNK,data.length)/data.length);
-        setStatus('올리는 중: '+f.name+' ('+pct+'%)','busy',pct);
-      }
-      var done=await result;
-      var p=done.split(' ');
-      var want=('00000000'+crc32(data).toString(16).toUpperCase()).slice(-8);
-      if((p[1]||'').toUpperCase()!==want)throw new Error('전송 데이터 검사(CRC) 불일치: '+f.name);
+      var data=new Uint8Array(await fl[i].arrayBuffer());
+      await putFile(fl[i].name,data,'올리는 중');
       count++;
     }
     $('fi').value='';
@@ -367,6 +390,93 @@ async function doUpload(){
   });
   await refresh();
 }
+
+// ---------------- 서버 펌웨어 받기 ----------------
+// 이 페이지(index.html)와 같은 위치의 Firmware 폴더에서 목록을 얻는다. 아래 순서로 시도:
+//   1) Firmware/list.txt   : 파일 이름을 한 줄에 하나씩 적은 텍스트 (# 으로 시작하는 줄은 무시)
+//   2) Firmware/list.json  : ["a.bin","b.hex"] 또는 {"files":["a.bin", ...]}
+//   3) 웹서버가 폴더 목록을 보여 주는 경우(디렉터리 인덱스) 그 화면에서 파일 이름을 찾음
+var FW_DIR='Firmware/';
+function fwOk(n){return /\.(bin|hex|s19)$/i.test(n)}
+async function fetchText(url){
+  var r=await fetch(url,{cache:'no-store'});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return await r.text();
+}
+function parseListTxt(t){
+  var names=[];
+  t.split(/\r?\n/).forEach(function(l){
+    l=l.trim();
+    if(l&&l.charAt(0)!=='#'&&fwOk(l)&&names.indexOf(l)<0)names.push(l);
+  });
+  return names;
+}
+function parseListJson(t){
+  var names=[],j=JSON.parse(t);
+  var a=Array.isArray(j)?j:((j&&j.files)||[]);
+  a.forEach(function(x){
+    var n=(typeof x==='string')?x:(x&&x.name);
+    if(n&&fwOk(n)&&names.indexOf(n)<0)names.push(n);
+  });
+  return names;
+}
+function parseDirIndex(html){
+  var names=[];
+  var doc=new DOMParser().parseFromString(html,'text/html');
+  var links=doc.querySelectorAll('a[href]');
+  for(var i=0;i<links.length;i++){
+    var href=links[i].getAttribute('href')||'';
+    href=href.split('#')[0].split('?')[0];
+    if(!href||href.charAt(href.length-1)==='/')continue;
+    var n=href.split('/').pop();
+    try{n=decodeURIComponent(n)}catch(e){}
+    if(fwOk(n)&&names.indexOf(n)<0)names.push(n);
+  }
+  return names;
+}
+async function serverList(){
+  var names=[];
+  try{names=parseListTxt(await fetchText(FW_DIR+'list.txt'))}catch(e){}
+  if(names.length)return names;
+  try{names=parseListJson(await fetchText(FW_DIR+'list.json'))}catch(e){}
+  if(names.length)return names;
+  try{names=parseDirIndex(await fetchText(FW_DIR))}catch(e){}
+  return names;
+}
+async function doServerList(){
+  $('srv').innerHTML='<div class="small">서버에서 목록을 받는 중...</div>';
+  var names=[];
+  try{names=await serverList()}catch(e){}
+  names.sort();
+  if(!names.length){
+    $('srv').innerHTML='<div class="small">서버의 Firmware 폴더에서 펌웨어를 찾지 못했습니다.<br>'
+      +'Firmware 폴더에 펌웨어 파일과 함께 <b>list.txt</b>를 올려 주세요. '
+      +'list.txt에는 파일 이름을 한 줄에 하나씩 적습니다. (폴더 이름의 대소문자도 확인하세요)</div>';
+    return;
+  }
+  var h='';
+  names.forEach(function(n){
+    h+='<div class="row"><div class="fn">'+esc(n)+'</div>'
+      +'<button class="w" data-s="'+esc(n)+'">받아서 등록</button></div>';
+  });
+  $('srv').innerHTML=h;
+  lockUi();
+}
+$('srv').addEventListener('click',async function(e){
+  var n=e.target.getAttribute('data-s');
+  if(!n||opBusy||jobBusy)return;
+  var ok=false;
+  await op(async function(){
+    setStatus('서버에서 받는 중: '+n,'busy',0);
+    var r=await fetch(FW_DIR+encodeURIComponent(n),{cache:'no-store'});
+    if(!r.ok)throw new Error('서버에서 파일을 받을 수 없습니다 (HTTP '+r.status+'): '+n);
+    var data=new Uint8Array(await r.arrayBuffer());
+    var saved=await putFile(n,data,'라이터로 보내는 중');
+    setStatus('등록 완료: '+saved+' ('+data.length+' bytes)','ok',100);
+    ok=true;
+  });
+  if(ok)await refresh();
+});
 
 // ---------------- 시작 ----------------
 (function(){
