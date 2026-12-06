@@ -8,3 +8,5 @@
 # stm8_board_v1.0.s19
 lora_init.bin
 dmxboard.bin
+고보보드 펌웨어_MP3펌웨어수정본.bin
+로라모델초기화펌웨어.bin
